@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin: Support Automation</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; background-color: #1e1e1e; color: #ffffff; padding: 20px; }
+        .card { background: #2d2d2d; padding: 25px; border-radius: 8px; max-width: 600px; margin: 0 auto 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+        input[type="text"], textarea, input[type="file"], button { width: 100%; margin-bottom: 15px; padding: 12px; box-sizing: border-box; border-radius: 6px; border: 1px solid #444; background: #1e1e1e; color: #fff; font-family: inherit;}
+        button { background: #007bff; color: white; cursor: pointer; border: none; font-weight: bold; font-size: 16px; transition: background 0.2s;}
+        button:hover { background: #0056b3; }
+        .hidden { display: none; }
+        pre { background: #121212; padding: 15px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word; border: 1px solid #333;}
+        img { max-width: 100%; border-radius: 6px; }
+        .spinner { display: inline-block; animation: spin 1s linear infinite; }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <h2 style="text-align: center; color: #e0e0e0; margin-bottom: 30px;">Automated Triage Dashboard</h2>
+
+    <div class="card">
+        <h3 style="margin-top: 0;">1. Submit Support Ticket</h3>
+        <input type="text" id="ticket_id" placeholder="Ticket ID (e.g., TCK-1042)" value="TCK-1042">
+        <textarea id="customer_issue" rows="3" placeholder="Customer complaint...">I dropped my phone and the screen is completely shattered.</textarea>
+
+        <input type="file" id="image_file" accept="image/*" style="background: #2d2d2d; border: 1px dashed #666; cursor: pointer;">
+        <img id="preview_img" style="display:none; margin-top: 10px; margin-bottom: 15px; border: 1px solid #444;">
+
+        <button onclick="submitTicket()">Process via AI Agents</button>
+    </div>
+
+    <div id="results_card" class="card hidden">
+        <h3 style="margin-top: 0;">2. Agent Status</h3>
+        <p id="status_text" style="color: #ffcc00; font-weight: bold;"></p>
+        <pre id="json_output" class="hidden" style="color: #00ff00; font-size: 14px;"></pre>
+    </div>
+
+    <script>
+        // Automatically show a preview of the image when the user selects a file
+        document.getElementById('image_file').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = document.getElementById('preview_img');
+                    img.src = e.target.result;
+                    img.style.display = 'block';
+                }
+                reader.readAsDataURL(file);
+            }
+        });
+
+        // Handle the button click
+        async function submitTicket() {
+            const fileInput = document.getElementById('image_file');
+            
+            // Check if user forgot to upload a file
+            if (fileInput.files.length === 0) {
+                alert("Please select an image file first.");
+                return;
+            }
+
+            // Reveal the results card and set the loading state
+            document.getElementById('results_card').classList.remove('hidden');
+            document.getElementById('json_output').classList.add('hidden');
+            const statusText = document.getElementById('status_text');
+            statusText.innerHTML = '<span class="spinner">⚙️</span> Uploading file and dispatching to worker...';
+            statusText.style.color = '#ffcc00';
+
+            // Package the data for FastAPI
+            const formData = new FormData();
+            formData.append("ticket_id", document.getElementById('ticket_id').value);
+            formData.append("customer_issue", document.getElementById('customer_issue').value);
+            formData.append("image_file", fileInput.files[0]);
+
+            try {
+                // Send to backend
+                const response = await fetch('/api/triage', {
+                    method: 'POST',
+                    body: formData
+                });
+                const data = await response.json();
+                
+                // Start checking the background worker status
+                pollStatus(data.task_id);
+            } catch (error) {
+                statusText.innerHTML = "❌ Failed to contact API. Is Docker running?";
+                statusText.style.color = '#ff4444';
+            }
+        }
+
+        // Check Celery worker status every 2 seconds
+        async function pollStatus(taskId) {
+            const statusText = document.getElementById('status_text');
+            const interval = setInterval(async () => {
+                try {
+                    const res = await fetch(`/api/triage/status/${taskId}`);
+                    const data = await res.json();
+
+                    if (data.status === "Complete" || data.status === "SUCCESS") {
+                        clearInterval(interval);
+                        statusText.innerHTML = "✅ Triage Complete. Database Updated.";
+                        statusText.style.color = '#00cc44';
+                        
+                        // Show the final JSON payload
+                        const jsonOut = document.getElementById('json_output');
+                        jsonOut.textContent = JSON.stringify(data.result, null, 2);
+                        jsonOut.classList.remove('hidden');
+                    } else if (data.status === "FAILURE") {
+                        clearInterval(interval);
+                        statusText.innerHTML = "❌ Worker Failed in background.";
+                        statusText.style.color = '#ff4444';
+                    } else {
+                        // Still thinking...
+                        statusText.innerHTML = `<span class="spinner">⚙️</span> ${data.status}`;
+                    }
+                } catch (error) {
+                    clearInterval(interval);
+                    statusText.innerHTML = "❌ Lost connection to API.";
+                    statusText.style.color = '#ff4444';
+                }
+            }, 2000);
+        }
+    </script>
+</body>
+</html>

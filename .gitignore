@@ -1,0 +1,12 @@
+# Environments
+.env
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# Database
+triage.db
+
+# Uploads directory
+uploads/

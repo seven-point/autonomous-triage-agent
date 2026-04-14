@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+celery
+redis
+google-generativeai
+pydantic
+requests
+pillow
+python-multipart
